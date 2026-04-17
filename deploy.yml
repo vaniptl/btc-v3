@@ -1,0 +1,82 @@
+name: BTC Strategy Dashboard — Deploy & Keep Alive
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Ping every 25 minutes to prevent Streamlit Cloud sleeping
+    # Streamlit Cloud free tier sleeps after 30 minutes of inactivity
+    - cron: '*/25 * * * *'
+  workflow_dispatch:
+
+jobs:
+  # ── Job 1: Deploy check on push ─────────────────────────
+  deploy-check:
+    name: 🚀 Validate & Deploy
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Syntax check
+        run: python -m py_compile app.py && echo "✅ Syntax OK"
+
+      - name: Import check
+        run: |
+          python -c "
+          import streamlit
+          import pandas
+          import numpy
+          import plotly
+          import requests
+          print('✅ All imports OK')
+          print(f'  streamlit {streamlit.__version__}')
+          print(f'  pandas {pandas.__version__}')
+          print(f'  numpy {numpy.__version__}')
+          print(f'  plotly {plotly.__version__}')
+          "
+
+      - name: Notify deploy
+        run: echo "✅ Code validated — Streamlit Cloud will auto-deploy from main branch"
+
+  # ── Job 2: Keep-alive ping ───────────────────────────────
+  keep-alive:
+    name: 🔄 Keep Alive Ping
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule'
+
+    steps:
+      - name: Ping Streamlit app
+        env:
+          APP_URL: ${{ secrets.STREAMLIT_APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "⚠️  STREAMLIT_APP_URL secret not set — skipping ping"
+            echo "    Set it in: Settings → Secrets → STREAMLIT_APP_URL"
+            echo "    Value: https://your-app-name.streamlit.app"
+            exit 0
+          fi
+          echo "🏓 Pinging $APP_URL ..."
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 "$APP_URL" || echo "000")
+          echo "📡 Response: HTTP $STATUS"
+          if [ "$STATUS" = "200" ] || [ "$STATUS" = "302" ]; then
+            echo "✅ App is alive"
+          else
+            echo "⚠️  App returned $STATUS — it may be waking up"
+          fi
+
+      - name: Log ping time
+        run: echo "🕐 Pinged at $(date -u '+%Y-%m-%d %H:%M UTC')"
